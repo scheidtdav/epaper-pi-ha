@@ -1,11 +1,8 @@
 import asyncio
-from typing import Any, List, Optional
-import digitalio
-import busio
-import board
-import gpio
+from typing import Any, Dict, List
 from PIL import Image, ImageDraw, ImageFont
-from adafruit_epd.ssd1675 import Adafruit_SSD1675
+from opendisplay import OpenDisplayDevice, FitMode
+
 from components.base_component import BaseComponent
 
 
@@ -22,99 +19,87 @@ class Display:
             display_config["width_in_pixel"],
         )
 
-        spi = busio.SPI(board.SCK, MOSI=board.MOSI, MISO=board.MISO)
-        ecs = digitalio.DigitalInOut(gpio.deserialize(display_config["ecs_pin"]))
-        dc = digitalio.DigitalInOut(gpio.deserialize(display_config["dc_pin"]))
-        rst = digitalio.DigitalInOut(gpio.deserialize(display_config["rst_pin"]))
-        busy = digitalio.DigitalInOut(gpio.deserialize(display_config["busy_pin"]))
-        srcs: Any = None
+        self._device_kwargs: Dict[str, Any] = {}
+        if display_config.get("mac_address"):
+            self._device_kwargs["mac_address"] = display_config["mac_address"]
+        if display_config.get("device_name"):
+            self._device_kwargs["device_name"] = display_config["device_name"]
+        if not self._device_kwargs:
+            raise ValueError(
+                "config [display] needs 'mac_address' or 'device_name' of the OpenDisplay tag"
+            )
+        if display_config.get("key_store"):
+            self._device_kwargs["key_store"] = display_config["key_store"]
 
-        self._display: Any = Adafruit_SSD1675(
-            display_config["width_in_pixel"],
-            display_config["height_in_pixel"],
-            spi,
-            cs_pin=ecs,
-            dc_pin=dc,
-            sramcs_pin=srcs,
-            rst_pin=rst,
-            busy_pin=busy,
-        )
-
-        # only landscape is supported, thus rotation needs to be set to 1
-        self._display.rotation = 1
-        
-        # Show initialization screen immediately
-        self._show_init_screen()
+        self._fit: FitMode = getattr(FitMode, str(display_config.get("fit", "CONTAIN")).upper())
+        self._push_lock: asyncio.Lock = asyncio.Lock()
+        self._init_screen_shown: bool = False
 
     def mark_initialized(self) -> None:
         """Mark that initial data has been fetched."""
         self._initialized = True
 
-    def _show_init_screen(self) -> None:
+    async def _push(self, image: Image.Image) -> None:
+        """Upload an image to the OpenDisplay tag over BLE, serialized against concurrent pushes."""
+        async with self._push_lock:
+            async with OpenDisplayDevice(**self._device_kwargs) as device:
+                await device.upload_image(image, fit=self._fit)
+
+    async def _show_init_screen(self) -> None:
         """Show initialization screen."""
         img: Image.Image = Image.new("RGB", self._dimensions, color=(255, 255, 255))
         draw: ImageDraw.ImageDraw = ImageDraw.Draw(img)
-        
-        # Use a simple font
+
         try:
             font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 24)
-        except:
+        except Exception:
             font = ImageFont.load_default()
-        
-        # Center the text
+
         text: str = "Initializing..."
         bbox = draw.textbbox((0, 0), text, font=font)
         text_width: int = bbox[2] - bbox[0]
         text_height: int = bbox[3] - bbox[1]
-        
+
         x: int = (self._dimensions[0] - text_width) // 2
         y: int = (self._dimensions[1] - text_height) // 2
-        
+
         draw.text((x, y), text, font=font, fill=(0, 0, 0))
-        
-        self._display.image(img)
-        self._display.display()
+
+        await self._push(img)
+        self._init_screen_shown = True
 
     def cycle(self) -> None:
+        asyncio.get_running_loop().create_task(self._cycle_async())
+
+    async def _cycle_async(self) -> None:
         print("called cycle")
-        # If not initialized yet, don't cycle
         if not self._initialized:
             return
-            
-        # Find the next entity with content, starting from current + 1
+
         for i in range(len(self._entities)):
             next_index: int = (self._current_entity_index + 1 + i) % len(self._entities)
             if self._entities[next_index].has_content():
                 self._current_entity_index = next_index
-                image: Any = self.get_current_entity().render()
-                self._display.image(image)
-                self._display.display()
+                await self._push(self.get_current_entity().render())
                 return
-
-        # If no entity has content, do nothing (stay on current)
 
     def get_current_entity(self) -> BaseComponent:
         return self._entities[self._current_entity_index]
 
-    def __update__(self) -> None:
-        print("__update__")
-        
-        # If not initialized, check if any entity has content now
+    async def _update_once(self) -> None:
         if not self._initialized:
             for i, entity in enumerate(self._entities):
                 if entity.has_content():
                     print(f"Initial data fetched for {entity._entity_id}, switching to normal display")
                     self._initialized = True
                     self._current_entity_index = i
-                    image: Any = entity.render()
-                    self._display.image(image)
-                    self._display.display()
+                    await self._push(entity.render())
                     return
-            # No content yet, keep showing init screen
-            print("Still waiting for initial data...")
+            if not self._init_screen_shown:
+                print("Still waiting for initial data...")
+                await self._show_init_screen()
             return
-        
-        # Normal update logic
+
         for i in range(self._current_entity_index + 1):
             entity: BaseComponent = self._entities[i]
             if not entity.has_content():
@@ -123,17 +108,18 @@ class Display:
 
             print(f"render component {entity._entity_id}")
             self._current_entity_index = i
-            image: Any = entity.render()
-            self._display.image(image)
-            self._display.display()
+            await self._push(entity.render())
             return
 
     async def update(self) -> None:
         while True:
-            self.__update__()
+            try:
+                await self._update_once()
+            except Exception as e:
+                print(f"Display update failed: {e}")
             # Use a shorter timeout while waiting for initial data
             timeout = 5 if not self._initialized else self.DISPLAY_UPDATE_TIMEOUT
             await asyncio.sleep(timeout)
 
     def trigger_update(self) -> None:
-        self.__update__()
+        asyncio.get_running_loop().create_task(self._update_once())

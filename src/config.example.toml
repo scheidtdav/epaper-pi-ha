@@ -5,12 +5,18 @@ entities = []
 update_timeout = 30
 
 [display]
-ecs_pin = "CE0"
-dc_pin = "D22"
-rst_pin = "D27"
-busy_pin = "D17"
-width_in_pixel = 122
-height_in_pixel = 250
+# BLE address or advertised name of the OpenDisplay tag (receiver).
+# Find it with: opendisplay discover   (or any BLE scanner)
+mac_address = ""
+# device_name = "OpenDisplay-A123"
+# Firmware 3.0 claimed devices need their key in the key store
+# (default: ~/.config/opendisplay/keys.json)
+# key_store = ""
+# How the rendered image is fitted to the tag's panel: CONTAIN, COVER, STRETCH
+fit = "CONTAIN"
+# Render target size in pixels; the image is scaled/padded to the panel
+width_in_pixel = 250
+height_in_pixel = 122
 
 [buttons]
 [buttons.D5]

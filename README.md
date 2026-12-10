@@ -1,39 +1,35 @@
 # ePaper Pi for Home Assistant
-A HomeAssistant-connected Raspberry Pi showing useful information on an e-paper display.
+A HomeAssistant-connected Raspberry Pi that renders useful information and pushes it over Bluetooth Low Energy to an [OpenDisplay](https://opendisplay.org/) e-paper tag using [py-opendisplay](https://github.com/OpenDisplay/py-opendisplay).
 
 ## Hardware Setup
 
 Parts List:
 
-- [Adafruit 2.13" Monochrome E-Ink Bonnet for Raspberry Pi](https://www.adafruit.com/product/4687)
-- Raspberry Pi Zero W
+- Raspberry Pi Zero W (sender: fetches data from Home Assistant, renders images, uploads them over BLE)
+- An OpenDisplay-compatible receiver tag (e.g. a Seeed XIAO nRF52840 or ESP32-S3 board with a supported e-paper panel, or a ready-made kit from the [OpenDisplay hardware guide](https://opendisplay.org/what-hardware-to-buy.html)) flashed with the [OpenDisplay firmware](https://opendisplay.org/firmware/)
 - SD card
 - Power supply
 
+The Pi's GPIO buttons are optional: `D6` cycles through components, `D5` triggers the current component's action (e.g. checking off a todo item).
+
 ## Installation
 
-1. Prepare the Raspberry Pi Zero:
+1. Prepare the Raspberry Pi Zero W:
   - Download and flash Raspberry Pi OS Lite onto your SD card
-1. TODO 
-
-https://learn.adafruit.com/2-13-in-e-ink-bonnet/usage
-pip install python-dotenv
-sudo apt-get update
-sudo apt-get -y upgrade
-sudo apt-get install -y python3-pip
-sudo apt install --upgrade python3-setuptools
-pip3 install adafruit-circuitpython-epd
-wget https://github.com/adafruit/Adafruit_CircuitPython_framebuf/raw/main/examples/font5x8.bin
-sudo apt-get install fonts-dejavu
-sudo apt-get install python3-pil
-pip install HomeAssistant-API
-from PIL import Image, ImageDraw, ImageFont
-sudo apt install fonts-dejavu-core 
-install git clone repo
+  - `sudo apt-get update && sudo apt-get -y upgrade`
+  - `sudo apt-get install -y python3-pip bluez fonts-dejavu-core`
+  - `pip3 install -r src/requirements.txt`
+  - Clone this repo and `cd` into `src/`
 
 ## Configuration
 
-Copy the `.env.example` file to `.env` and fill in the variables as needed.
+Copy `src/config.example.toml` to `src/config.toml` and fill in the variables:
+
+- `[home_assistant]`: websocket URL, long-lived access token, entity IDs, poll interval
+- `[display]`: `mac_address` (or `device_name`) of your OpenDisplay tag — find it with `opendisplay discover` or any BLE scanner. For firmware 3.0 claimed devices, import the device key into the key store (`~/.config/opendisplay/keys.json`, or set `key_store`). `width_in_pixel`/`height_in_pixel` set the render target size; `fit` controls how the image is scaled onto the panel (`CONTAIN`, `COVER`, `STRETCH`)
+- `[buttons]`: GPIO pins and their actions
+
+Run with `python3 main.py`.
 
 ## Developing
 
